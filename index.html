@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SPI • LTI Gestion</title>
+  <meta name="description" content="Tâches du collège et du comité de service.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="SPI • LTI">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #ffffff; }
+    html.sombre, html.sombre body { background: #191c22; }
+    iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+    /* Écran d'attente sous le cadre : visible tant que l'app ne s'est pas dessinée par-dessus. */
+    .splash { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px;
+      font: 500 15px/1.4 system-ui, sans-serif; color: #545861; }
+    .splash img { border-radius: 22px; animation: pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .55; transform: scale(.96); } }
+    html.sombre .splash { color: #b3b8c2; }
+    /* Aide : par-dessus le cadre quand l'app ne s'est pas signalée (réseau, Google indisponible). */
+    .help { position: fixed; inset: 0; z-index: 2; display: grid; place-content: center; padding: 24px;
+      background: #ffffff; color: #1d2027; font: 400 15px/1.5 system-ui, sans-serif;
+      opacity: 0; visibility: hidden; transition: opacity .25s ease, visibility 0s linear .25s; }
+    .help.on { opacity: 1; visibility: visible; transition: opacity .25s ease; }
+    .help-box { max-width: 360px; display: grid; justify-items: center; gap: 12px; text-align: center; }
+    .help-box img { border-radius: 18px; }
+    .help h1 { margin: 4px 0 0; font-size: 19px; font-weight: 600; }
+    .help p { margin: 0; color: #545861; }
+    .help-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 8px; }
+    .help a, .help button { font: 600 15px/1 system-ui, sans-serif; padding: 12px 18px; border-radius: 999px;
+      border: 1px solid #3377ff; cursor: pointer; text-decoration: none; }
+    .help button { background: #2159cc; color: #fff; }
+    .help a { background: transparent; color: #1d2027; }
+    html.sombre .help { background: #191c22; color: #ffffff; }
+    html.sombre .help p { color: #b3b8c2; }
+    html.sombre .help a { color: #ffffff; }
+    @media (prefers-reduced-motion: reduce) { .splash img { animation: none; } .help, .help.on { transition: none; } }
+  </style>
+</head>
+<body>
+  <div class="splash" aria-hidden="true"><img src="icons/icon-192.png" alt="" width="96" height="96"><p>Ouverture de SPI • LTI Gestion…</p></div>
+  <iframe id="app" credentialless title="SPI • LTI Gestion" allow="clipboard-read; clipboard-write"></iframe>
+  <div class="help" id="help" role="alertdialog" aria-labelledby="helpTitle" aria-hidden="true">
+    <div class="help-box">
+      <img src="icons/icon-192.png" alt="" width="64" height="64">
+      <h1 id="helpTitle">L'application ne s'ouvre pas</h1>
+      <p>La connexion internet est sans doute coupée, ou Google met du temps à répondre.</p>
+      <div class="help-acts">
+        <button type="button" id="helpRetry">Réessayer</button>
+        <a id="helpOpen" target="_blank" rel="noopener">Ouvrir dans le navigateur</a>
+      </div>
+    </div>
+  </div>
+  <script>
+    // Coquille installable de SPI • LTI Gestion : l'app Apps Script (déploiement /exec, accès "tout le monde, même
+    // anonyme") en pleine page. L'app gère elle-même la connexion (code reçu par mail) : le cadre est chargé sans
+    // cookies (credentialless), sinon Google choisit un des comptes du téléphone et peut refuser d'ouvrir l'app. Ce
+    // cadre oublie tout à la fermeture : la coquille garde la copie locale de l'app (clés "lti:..."), la lui rend au
+    // démarrage et reçoit chaque changement. Aucune donnée des tâches ne passe ici.
+    var APP = 'https://script.google.com/macros/s/AKfycbyisIOgwPWtuOLCuA7qmyGosg79ObZCyYTrFiCsqFMtF0dXCk1N53odvCTGgFS9x4Sl/exec';
+    var PREFIXE = 'lti:';
+    var frame = document.getElementById('app');
+    var help = document.getElementById('help');
+    var ready = false;
+    var timers = [];
+
+    // Couleur de la barre du téléphone : celle de la barre du haut de l'app, claire ou sombre.
+    function couleur(c) {
+      document.querySelector('meta[name="theme-color"]').setAttribute('content', c);
+      document.documentElement.classList.toggle('sombre', c !== '#ffffff');
+    }
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem(PREFIXE + 'spilti.theme'); } catch (e) {}
+      if (t !== 'dark' && t !== 'light') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      couleur(t === 'dark' ? '#191c22' : '#ffffff');
+    })();
+
+    // Lien de connexion de l'e-mail : le jeton arrive dans le fragment (#t=...), que le navigateur n'envoie pas à
+    // GitHub. Il passe à l'app en paramètre, puis disparaît de l'adresse de la coquille.
+    var params = new URLSearchParams(location.search);
+    var frag = new URLSearchParams(location.hash.replace(/^#/, ''));
+    if (frag.get('t')) {
+      params.set('t', frag.get('t'));
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    }
+
+    function showHelp(on) {
+      help.classList.toggle('on', on);
+      help.setAttribute('aria-hidden', on ? 'false' : 'true');
+    }
+    function check() { if (!ready) showHelp(true); }
+    function load() {
+      ready = false;
+      showHelp(false);
+      timers.forEach(clearTimeout);
+      timers = [setTimeout(check, 45000)]; // filet : même si le cadre ne signale jamais son chargement
+      var p = new URLSearchParams(params.toString()); p.set('shell', '1');
+      frame.src = APP + '?' + p.toString();
+      params.delete('t'); // le jeton ne sert qu'une fois : "Réessayer" repart de la copie locale
+    }
+
+    // Un message ne compte que s'il vient de NOTRE cadre (l'app y est deux niveaux plus bas).
+    function deNotreCadre(src) {
+      try {
+        for (var w = src, i = 0; w && i < 6; i++) {
+          if (w === frame.contentWindow) return true;
+          if (w === w.parent) return false;
+          w = w.parent;
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    window.addEventListener('message', function (event) {
+      if (!/\.googleusercontent\.com$|^https:\/\/script\.google\.com$|^http:\/\/localhost:\d+$/.test(event.origin)) return;
+      if (!deNotreCadre(event.source)) return;
+      var d = event.data || {};
+      if (d.spilti === 'hello') { // l'app démarre : sa copie locale
+        var data = {};
+        try {
+          for (var i = 0; i < localStorage.length; i++) {
+            var k = localStorage.key(i);
+            if (k.indexOf(PREFIXE) === 0) data[k.slice(PREFIXE.length)] = localStorage.getItem(k);
+          }
+        } catch (e) {}
+        event.source.postMessage({ spilti: 'store', data: data }, event.origin);
+      } else if (d.spilti === 'set' && typeof d.k === 'string') {
+        try { localStorage.setItem(PREFIXE + d.k, String(d.v)); } catch (e) {}
+      } else if (d.spilti === 'del' && typeof d.k === 'string') {
+        try { localStorage.removeItem(PREFIXE + d.k); } catch (e) {}
+      } else if (d.spilti === 'ready') {
+        ready = true;
+        timers.forEach(clearTimeout);
+        showHelp(false);
+      } else if (d.spilti === 'theme' && /^#[0-9a-f]{6}$/i.test(d.couleur || '')) {
+        couleur(d.couleur.toLowerCase());
+      }
+    });
+    // Page chargée dans le cadre (l'app ou une page d'erreur) : l'app a quelques secondes pour se signaler.
+    frame.addEventListener('load', function () { if (!ready) timers.push(setTimeout(check, 15000)); });
+
+    document.getElementById('helpOpen').href = APP + location.search;
+    document.getElementById('helpRetry').addEventListener('click', load);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && help.classList.contains('on')) load();
+    });
+
+    load();
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+    // Repère pour vérifier que Chrome propose l'installation (aucun effet sur l'app).
+    window.addEventListener('beforeinstallprompt', function () { window.ltiInstallable = true; });
+  </script>
+</body>
+</html>
